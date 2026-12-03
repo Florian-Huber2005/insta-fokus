@@ -36,13 +36,13 @@ Lade die kostenlose App **„Userscripts“** aus dem App Store (Open Source, En
 Auf älteren iOS-Versionen heißt der Weg: Einstellungen → Safari → Erweiterungen.
 
 ### 3. Skript installieren
-Das Repository ist privat. Am einfachsten geht es so:
+1. Öffne in Safari diesen Link:
+   `https://raw.githubusercontent.com/Florian-Huber2005/insta-fokus/main/insta-fokus.user.js`
+2. Tippe in der Adressleiste auf das Erweiterungs-Symbol, dann auf **Userscripts** und auf **Installieren**.
 
-1. In Safari bei GitHub einloggen und die Datei `insta-fokus.user.js` in diesem Repository öffnen.
-2. Auf **„Raw“** tippen.
-3. In der Adressleiste auf das Erweiterungs-Symbol tippen, dann auf **Userscripts**, dann auf **Installieren**.
+Das funktioniert nur, wenn das Repository öffentlich ist. Andernfalls lädst du die Datei auf GitHub über „…“ → „Download“ herunter und verschiebst sie in der Dateien-App in den Ordner aus Schritt 1. Der Name muss auf `.js` enden.
 
-Wird kein Installieren-Knopf angezeigt, legst du die Datei von Hand in den Ordner aus Schritt 1. Auf der Raw-Seite tippst du dazu auf Teilen, dann auf „In Dateien sichern“.
+**Updates:** Das Skript enthält seine eigene Update-Adresse. Neue Versionen lädst du in der Userscripts-App über „Updates suchen“, sofern deine Version das anbietet.
 
 ### 4. Instagram in Safari öffnen
 Öffne **instagram.com** in Safari und melde dich an. Für ein App-Gefühl kannst du die Seite über Teilen → „Zum Home-Bildschirm“ ablegen. Bietet iOS dabei den Schalter **„Als Web-App öffnen“** an, **schalte ihn aus**. Sonst öffnet sich die Seite außerhalb von Safari, und das Skript läuft dort womöglich nicht.
@@ -59,6 +59,8 @@ Willst du die App wirklich zurück, musst du diese Person fragen. Das ist genau 
 - **Instagram ändert seine Webseite regelmäßig.** Das Skript erkennt Elemente an Adressen (`/reels/`, `/explore/`) und an sichtbaren Texten („Vorgeschlagen für dich“, „Gesponsert“). Benennt Instagram etwas um, rutscht vielleicht etwas durch. Neue Texte trägst du oben im Skript unter `LABELS` ein.
 - **Feed „Abonniert“:** Ob die Weboberfläche `?variant=following` auf dem Handy unterstützt, ist nicht sicher. Wenn nicht, siehst du einfach den normalen Feed, und die anderen Filter greifen trotzdem.
 - **Die Safari-Erweiterung lässt sich in den Einstellungen abschalten.** Das schützt die Bildschirmzeit nicht. Die echte Hürde ist deshalb Schritt 5.
+- **„In App öffnen“-Hinweise** blendet das Skript aus. Das gilt auch für Safaris eigenes App-Banner oben, aber dort nicht garantiert, weil Safari das Banner unter Umständen schon anzeigt, bevor das Skript eingreifen kann.
+- **Die Safari-Leiste** lässt sich von einer Webseite aus nicht dauerhaft ausblenden. Hier hilft nur eine eigene App mit eingebautem Browser.
 - **Push-Benachrichtigungen** für Nachrichten bekommst du über die Webseite nur eingeschränkt.
 - Die Pause und der Tageszähler werden in Safari für instagram.com gespeichert. Löschst du die Website-Daten, werden sie zurückgesetzt.
 

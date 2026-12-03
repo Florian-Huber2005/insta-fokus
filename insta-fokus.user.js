@@ -1,13 +1,15 @@
 // ==UserScript==
 // @name         Insta-Fokus
 // @namespace    insta-fokus
-// @version      1.0.0
+// @version      1.1.0
 // @description  Instagram im Browser ohne Doomscrolling: blendet den Reels-Feed, Explore, vorgeschlagene Beiträge und Werbung aus. Reels von abonnierten Konten und zugeschickte Reels bleiben einzeln ansehbar.
 // @match        https://www.instagram.com/*
 // @match        https://instagram.com/*
 // @run-at       document-start
 // @grant        none
 // @noframes
+// @updateURL    https://raw.githubusercontent.com/Florian-Huber2005/insta-fokus/main/insta-fokus.user.js
+// @downloadURL  https://raw.githubusercontent.com/Florian-Huber2005/insta-fokus/main/insta-fokus.user.js
 // ==/UserScript==
 
 (function () {
@@ -36,6 +38,7 @@
     hideSuggestedAccounts: true, // Kästen mit vorgeschlagenen Konten
     hideAds: true, // „Gesponsert“-Beiträge
     stopFeedWhenCaughtUp: true, // nach „Du bist auf dem neuesten Stand“ ist Schluss
+    hideAppPrompts: true, // „In App öffnen“-Banner und -Hinweise ausblenden
 
     // Notausgang: so schwer soll das Umgehen sein
     bypass: {
@@ -62,6 +65,42 @@
     ads: ['gesponsert', 'sponsored'],
     // Präfixe: der Text muss damit beginnen
     caughtUp: ['du bist auf dem neuesten stand', 'du bist jetzt auf dem neuesten stand', "you're all caught up"],
+    // Knöpfe/Hinweise, die zur App schicken wollen (exakter Text)
+    appPrompt: [
+      'in app öffnen',
+      'in der app öffnen',
+      'app öffnen',
+      'instagram öffnen',
+      'instagram-app öffnen',
+      'in der app ansehen',
+      'app verwenden',
+      'app nutzen',
+      'app herunterladen',
+      'app laden',
+      'open app',
+      'open in app',
+      'open instagram',
+      'use the app',
+      'use app',
+      'get the app',
+      'download app',
+      'see this in the app',
+    ],
+    // Knöpfe, mit denen sich „Nutze die App“-Dialoge schließen lassen
+    dismiss: [
+      'jetzt nicht',
+      'nicht jetzt',
+      'weiter im browser',
+      'im browser fortfahren',
+      'im browser weiter',
+      'abbrechen',
+      'schließen',
+      'not now',
+      'continue in browser',
+      'continue on web',
+      'cancel',
+      'close',
+    ],
   };
 
   // ---------------------------------------------------------------------------
@@ -77,6 +116,8 @@
   const SUGGESTED = new Set(LABELS.suggested.map(norm));
   const ADS = new Set(LABELS.ads.map(norm));
   const CAUGHT_UP = LABELS.caughtUp.map(norm);
+  const APP_PROMPT = new Set(LABELS.appPrompt.map(norm));
+  const DISMISS = new Set(LABELS.dismiss.map(norm));
 
   function classify(path) {
     if (/^\/reels\/?$/.test(path)) return 'reels-feed';
@@ -117,8 +158,13 @@
     return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate();
   }
 
-  const pausedUntil = () => load().pausedUntil || 0;
-  const isPaused = () => Date.now() < pausedUntil();
+  // Im Speicher zwischengespeichert, damit nicht ständig localStorage gelesen wird.
+  let cachedPausedUntil = load().pausedUntil || 0;
+  const refreshPause = () => (cachedPausedUntil = load().pausedUntil || 0);
+  const pausedUntil = () => cachedPausedUntil;
+  const isPaused = () => Date.now() < cachedPausedUntil;
+  window.addEventListener('storage', (e) => e.key === STORE_KEY && refreshPause());
+  document.addEventListener('visibilitychange', refreshPause);
 
   function unlocksLeft() {
     if (CONFIG.bypass.maxPerDay == null) return Infinity;
@@ -132,10 +178,12 @@
     const day = today();
     const count = (s.day === day ? s.count || 0 : 0) + 1;
     save({ ...s, day, count, pausedUntil: Date.now() + CONFIG.bypass.minutes * 60000 });
+    refreshPause();
   }
 
   function endPause() {
     save({ ...load(), pausedUntil: 0 });
+    refreshPause();
   }
 
   // ---------------------------------------------------------------------------
@@ -202,22 +250,33 @@
     return null;
   }
 
-  function findLabels(root) {
-    const found = { suggested: [], ads: [], caughtUp: [] };
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-    let node;
-    while ((node = walker.nextNode())) {
-      const v = node.nodeValue;
-      if (!v || v.length > 80) continue;
-      const t = norm(v);
-      if (!t) continue;
-      if (SUGGESTED.has(t)) found.suggested.push(node);
-      else if (ADS.has(t)) found.ads.push(node);
-      else if (CAUGHT_UP.some((c) => t.startsWith(c))) found.caughtUp.push(node);
-    }
-    return found;
+  // --- Texte finden --------------------------------------------------------
+  function checkText(node, found) {
+    const v = node.nodeValue;
+    if (!v || v.length > 80) return;
+    const t = norm(v);
+    if (!t) return;
+    if (SUGGESTED.has(t)) found.suggested.push(node);
+    else if (ADS.has(t)) found.ads.push(node);
+    else if (APP_PROMPT.has(t)) found.appPrompt.push(node);
+    else if (CAUGHT_UP.some((c) => t.startsWith(c))) found.caughtUp.push(node);
   }
 
+  function scanText(root, found) {
+    if (root.nodeType === Node.TEXT_NODE) return checkText(root, found);
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walker.nextNode())) checkText(node, found);
+  }
+
+  // Alle Elemente im Teilbaum (inklusive Wurzel), die auf den Selektor passen.
+  function within(root, selector) {
+    const list = Array.from(root.querySelectorAll(selector));
+    if (root.matches(selector)) list.unshift(root);
+    return list;
+  }
+
+  // --- Feed --------------------------------------------------------------------
   function hideFeedItem(textNode, reason) {
     const item = feedItemFor(textNode.parentElement);
     if (!item) return;
@@ -245,33 +304,111 @@
     }
   }
 
-  function hideNavLinks() {
-    document.querySelectorAll('a[href^="/reels"], a[href^="/explore"]').forEach((a) => {
+  function hideNavLinks(root) {
+    within(root, 'a[href^="/reels"], a[href^="/explore"]').forEach((a) => {
       const href = a.getAttribute('href');
       if (href === '/reels/' || href === '/reels') hide(a, 'navigation');
       else if (!CONFIG.allowSearch && href === '/explore/') hide(a, 'navigation');
     });
   }
 
-  function filterPage() {
+  function hideSearchGrid(root) {
+    within(root, 'a[href^="/p/"], a[href^="/reel"]').forEach((a) => {
+      if (a.closest('main')) hide(a, 'explore-raster');
+    });
+  }
+
+  // --- „In App öffnen“ -----------------------------------------------------------
+  // Safaris eigenes App-Banner oben („Instagram – Öffnen“) kommt aus diesem Meta-Tag.
+  function removeSmartBanner(root) {
+    if (!CONFIG.hideAppPrompts || !root || root.nodeType !== 1) return;
+    within(root, 'meta[name="apple-itunes-app"]').forEach((m) => m.remove());
+  }
+
+  const dismissedDialogs = new WeakSet();
+
+  function dismissDialog(dialog) {
+    if (dismissedDialogs.has(dialog)) return;
+    dismissedDialogs.add(dialog);
+    for (const b of dialog.querySelectorAll('button, [role="button"], a, [aria-label]')) {
+      if (DISMISS.has(norm(b.getAttribute('aria-label') || b.textContent || ''))) {
+        b.click();
+        return;
+      }
+    }
+    hide(dialog, 'app-hinweis');
+  }
+
+  // Ein kleiner fixierter Balken um den Knopf herum, der sonst keine Navigation enthält?
+  function bannerFor(el) {
+    let cur = el;
+    for (let i = 0; i < 6 && cur && cur !== document.body; i++) {
+      const pos = getComputedStyle(cur).position;
+      if (pos === 'fixed' || pos === 'sticky') {
+        const otherLinks = Array.from(cur.querySelectorAll('a[href^="/"]')).filter((a) => !el.contains(a) && a !== el);
+        return cur.getBoundingClientRect().height < 160 && otherLinks.length === 0 ? cur : null;
+      }
+      cur = cur.parentElement;
+    }
+    return null;
+  }
+
+  function hideAppPrompt(el, inChat) {
+    if (!el) return;
+    const dialog = el.closest('[role="dialog"], [role="alertdialog"]');
+    if (dialog) return dismissDialog(dialog);
+    const clickable = el.closest('a, button, [role="button"]');
+    if (!clickable && inChat) return; // in Chats keine Nachrichten verstecken
+    const target = clickable || el;
+    hide(bannerFor(target) || target, 'app-hinweis');
+  }
+
+  // --- Verarbeitung: nur neu hinzugekommene Teile der Seite --------------------
+  const pending = new Set();
+  let fullScan = true;
+  let feedEnd = null; // Text „Du bist auf dem neuesten Stand“
+
+  function processPending() {
     const path = location.pathname;
     const kind = classify(path);
-    const root = document.documentElement;
-    root.classList.toggle('insta-fokus-search', kind === 'search');
+    const inChat = path.startsWith('/direct');
+    document.documentElement.classList.toggle('insta-fokus-search', kind === 'search');
 
-    hideNavLinks();
+    const roots = fullScan ? [document.body] : Array.from(pending);
+    pending.clear();
+    fullScan = false;
 
-    if (kind === 'search') {
-      document.querySelectorAll('main a[href^="/p/"], main a[href^="/reel"]').forEach((a) => hide(a, 'explore-raster'));
+    const found = { suggested: [], ads: [], caughtUp: [], appPrompt: [] };
+    let newArticles = false;
+
+    for (const root of roots) {
+      if (!root || !root.isConnected) continue;
+      const el = root.nodeType === 1 ? root : root.parentElement;
+      if (!el || el.closest('[data-insta-fokus]')) continue;
+      if (root.nodeType === 1) {
+        hideNavLinks(root);
+        if (kind === 'search') hideSearchGrid(root);
+        if (CONFIG.hideAppPrompts) {
+          within(root, 'a[href*="apps.apple.com"], a[href*="itunes.apple.com"], a[href^="instagram://"]').forEach((a) =>
+            hideAppPrompt(a, inChat)
+          );
+        }
+        if (!newArticles && (root.tagName === 'ARTICLE' || root.querySelector('article'))) newArticles = true;
+      }
+      scanText(root, found);
     }
 
-    // In Chats nichts anhand von Text ausblenden (dort schreiben Menschen).
-    if (path.startsWith('/direct')) return;
+    if (CONFIG.hideAppPrompts) found.appPrompt.forEach((n) => hideAppPrompt(n.parentElement, inChat));
 
-    const found = findLabels(document.body);
+    // In Chats nichts anhand von Text ausblenden (dort schreiben Menschen).
+    if (inChat) return;
+
     found.suggested.forEach((n) => hideFeedItem(n, 'vorgeschlagen'));
     if (CONFIG.hideAds) found.ads.forEach((n) => hideFeedItem(n, 'werbung'));
-    if (CONFIG.stopFeedWhenCaughtUp && isHome(path) && found.caughtUp.length) stopFeedAfter(found.caughtUp[0]);
+    if (CONFIG.stopFeedWhenCaughtUp && isHome(path)) {
+      if (found.caughtUp.length) feedEnd = found.caughtUp[0];
+      if (feedEnd && feedEnd.isConnected && (found.caughtUp.length || newArticles)) stopFeedAfter(feedEnd);
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -536,6 +673,9 @@
     const path = location.pathname;
     if (path === lastPath) return;
     lastPath = path;
+    fullScan = true;
+    feedEnd = null;
+    scheduleFilter();
 
     const kind = classify(path);
     if (isPaused()) {
@@ -610,7 +750,6 @@
     } else {
       lastPath = null; // aktuelle Seite neu prüfen
       checkRoute();
-      scheduleFilter();
     }
     updatePill();
   }
@@ -631,15 +770,34 @@
   function scheduleFilter() {
     if (filterScheduled) return;
     filterScheduled = true;
+    // Kurze Bündelung, damit viele kleine Änderungen nur eine Prüfung auslösen.
     setTimeout(() => {
       filterScheduled = false;
-      if (!document.body || isPaused()) return;
+      if (isPaused()) {
+        pending.clear();
+        return;
+      }
+      if (!document.body) return;
       try {
-        filterPage();
+        processPending();
       } catch (err) {
         console.warn('[Insta-Fokus]', err);
       }
-    }, 200);
+    }, 30);
+  }
+
+  function onMutations(mutations) {
+    for (const m of mutations) {
+      for (const n of m.addedNodes) {
+        if (n.nodeType === 1) {
+          if (n.tagName === 'META' || n.tagName === 'HEAD') removeSmartBanner(n);
+          pending.add(n);
+        } else if (n.nodeType === 3) {
+          pending.add(n);
+        }
+      }
+    }
+    if (pending.size) scheduleFilter();
   }
 
   // ---------------------------------------------------------------------------
@@ -650,7 +808,8 @@
     if (!document.documentElement) return setTimeout(init, 10);
     document.documentElement.classList.toggle('insta-fokus-on', !wasPaused);
     installStyle();
-    new MutationObserver(scheduleFilter).observe(document.documentElement, { childList: true, subtree: true });
+    removeSmartBanner(document.documentElement);
+    new MutationObserver(onMutations).observe(document.documentElement, { childList: true, subtree: true });
     setInterval(tick, 400);
     tick();
     scheduleFilter();
